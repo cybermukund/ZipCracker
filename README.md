@@ -29,7 +29,7 @@ The application runs directly in your browser, keeping file processing local to 
 🖥️ Screenshots
 
 <p align="center">
-  <img src="assets/zipCracker-Screenshot.png" width="85%" alt="ZipCracker application interface">
+  <img src="assets/zipcracker-main.png" width="85%" alt="ZipCracker application interface">
 </p>📥 Download
 
 Android APK
