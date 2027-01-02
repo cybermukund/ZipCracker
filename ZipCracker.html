@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ZipCracker</title>
+<meta name="claude:search" content="ZipCracker is a browser-only tool that recovers the password on an encrypted .zip file you upload. It tries a word list (dictionary attack) or generates every combination of a character set (brute force), checking each candidate against the zip's own ZipCrypto header, then fully decrypting and verifying the file once a match is found. Looks like a dark, dial-and-gauge 'safecracking' console with a live attempt counter.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+<style>
+:root{
+  --bg:#141210; --panel:#1c1916; --panel2:#242019; --line:#3a332a;
+  --text:#ede6d9; --muted:#a89a84; --brass:#c9a227; --brass-dim:#8a7420;
+  --good:#7fae6a; --bad:#b4574a;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#f3efe6; --panel:#fffdf8; --panel2:#ece6d8; --line:#d8cfb8;
+    --text:#2a2318; --muted:#6b5f4a; --brass:#9c7a12; --brass-dim:#b89a3f;
+    --good:#3f7a2c; --bad:#9c3327;
+  }
+}
+*{box-sizing:border-box;}
+html,body{height:100%;}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font-family:'Iowan Old Style','Georgia',serif;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+.wrap{max-width:760px;margin:0 auto;padding:48px 20px 64px;}
+h1{font-size:2.1rem;margin:0 0 4px;letter-spacing:.01em;font-weight:600;}
+.sub{color:var(--muted);margin:0 0 32px;font-size:.98rem;}
+.sub b{color:var(--brass);font-weight:600;}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:22px;margin-bottom:20px;}
+.panel h2{font-size:.78rem;text-transform:uppercase;letter-spacing:.12em;color:var(--brass);margin:0 0 16px;font-family:ui-monospace,Menlo,monospace;font-weight:600;}
+input[type=file]{font-family:ui-monospace,monospace;font-size:.85rem;color:var(--text);}
+select,textarea,input[type=text],input[type=number]{
+  width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+  border-radius:3px;padding:9px 10px;font-family:ui-monospace,Menlo,monospace;font-size:.88rem;
+}
+textarea{min-height:90px;resize:vertical;}
+label.field{display:block;margin-bottom:14px;}
+label.field span{display:block;font-size:.78rem;color:var(--muted);margin-bottom:5px;}
+.row{display:flex;gap:14px;flex-wrap:wrap;}
+.row > *{flex:1;min-width:130px;}
+.mode{display:flex;gap:0;border:1px solid var(--brass-dim);border-radius:3px;overflow:hidden;margin-bottom:18px;width:max-content;}
+.mode button{background:none;border:none;color:var(--muted);padding:8px 18px;font-family:ui-monospace,monospace;font-size:.82rem;cursor:pointer;}
+.mode button.active{background:var(--brass);color:#141210;font-weight:600;}
+button.go{
+  background:var(--brass);color:#141210;border:none;border-radius:3px;padding:11px 24px;
+  font-family:ui-monospace,monospace;font-weight:700;font-size:.9rem;letter-spacing:.03em;cursor:pointer;
+}
+button.go:disabled{opacity:.45;cursor:not-allowed;}
+button.stop{background:var(--bad);color:#fff;border:none;border-radius:3px;padding:11px 20px;font-family:ui-monospace,monospace;font-weight:700;cursor:pointer;margin-left:10px;}
+.hide{display:none !important;}
+.gauge{font-family:ui-monospace,Menlo,monospace;font-size:.85rem;color:var(--muted);line-height:1.9;}
+.gauge b{color:var(--text);}
+.candidate{color:var(--brass);}
+.log{background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:12px 14px;margin-top:12px;max-height:160px;overflow-y:auto;font-family:ui-monospace,monospace;font-size:.78rem;color:var(--muted);}
+.result{border:1px solid var(--good);background:rgba(127,174,106,.1);border-radius:4px;padding:18px;margin-top:16px;}
+.result .pw{font-family:ui-monospace,monospace;font-size:1.25rem;color:var(--good);font-weight:700;margin:6px 0 14px;word-break:break-all;}
+.result a{color:var(--text);background:var(--good);padding:8px 16px;border-radius:3px;text-decoration:none;font-family:ui-monospace,monospace;font-size:.85rem;font-weight:600;}
+.err{color:var(--bad);font-family:ui-monospace,monospace;font-size:.85rem;margin-top:10px;}
+.entries{font-family:ui-monospace,monospace;font-size:.82rem;}
+.entries .e{padding:6px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;}
+.entries .e span.lock{color:var(--brass);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ZipCracker</h1>
+  <p class="sub">Upload a password-protected <b>.zip</b>. Everything runs in your browser — the file never leaves this tab.</p>
+
+  <div class="panel">
+    <h2>01 — Archive</h2>
+    <input type="file" id="fileInput" accept=".zip">
+    <div id="entryList" class="entries" style="margin-top:14px;"></div>
+    <div id="entryPick" class="hide">
+      <label class="field" style="margin-top:14px;"><span>Target entry</span><select id="entrySelect"></select></label>
+    </div>
+  </div>
+
+  <div class="panel" id="attackPanel" style="display:none;">
+    <h2>02 — Attack</h2>
+    <div class="mode">
+      <button id="modeDict" class="active">Dictionary</button>
+      <button id="modeBrute">Brute force</button>
+    </div>
+
+    <div id="dictBox">
+      <label class="field"><span>Word list (one candidate per line)</span>
+        <textarea id="wordList" placeholder="password123&#10;letmein&#10;summer2024"></textarea>
+      </label>
+      <input type="file" id="wordFile" accept=".txt">
+      <div id="wordFileInfo" style="font-size:.78rem;color:var(--muted);margin-top:8px;"></div>
+    </div>
+
+    <div id="bruteBox" class="hide">
+      <label class="field"><span>Character set</span><input type="text" id="charset" value="abcdefghijklmnopqrstuvwxyz0123456789"></label>
+      <div class="row">
+        <label class="field"><span>Min length</span><input type="number" id="minLen" value="1" min="1"></label>
+        <label class="field"><span>Max length</span><input type="number" id="maxLen" value="5" min="1"></label>
+      </div>
+    </div>
+
+    <button class="go" id="startBtn">Start cracking</button><button class="stop hide" id="stopBtn">Stop</button>
+
+    <div id="gauge" class="gauge hide" style="margin-top:16px;">
+      Tried <b id="cnt">0</b> &nbsp;·&nbsp; <span class="candidate" id="cur">—</span> &nbsp;·&nbsp; <b id="rate">0</b>/s
+    </div>
+    <div id="log" class="log hide"></div>
+    <div id="result" class="result hide">
+      <div>Password found:</div>
+      <div class="pw" id="foundPw"></div>
+      <a id="dlLink" download>Download decrypted file</a>
+    </div>
+    <div id="err" class="err hide"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+let zipBytes=null, entries=[], target=null, running=false, abort=false;
+
+// ---------- CRC32 ----------
+const crcTable=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();
+function crc32(buf){let c=0xFFFFFFFF;for(let i=0;i<buf.length;i++)c=crcTable[(c^buf[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+
+// ---------- ZipCrypto ----------
+function initKeys(password){
+  let k0=305419896,k1=591751049,k2=878082192;
+  function upd(b){
+    k0=crcTable[(k0^b)&0xFF]^(k0>>>8); k0=k0>>>0;
+    k1=(k1+(k0&0xFF))>>>0;
+    k1=(Math.imul(k1,134775813)+1)>>>0;
+    k2=crcTable[(k2^(k1>>>24))&0xFF]^(k2>>>8); k2=k2>>>0;
+  }
+  for(let i=0;i<password.length;i++) upd(password.charCodeAt(i)&0xFF);
+  return {k0,k1,k2,upd};
+}
+function decryptStream(keys, data){
+  const out=new Uint8Array(data.length);
+  let {k0,k1,k2,upd}=keys;
+  for(let i=0;i<data.length;i++){
+    const temp=(k2|2)&0xFFFF;
+    const kb=(Math.imul(temp,temp^1)>>>8)&0xFF;
+    const p=data[i]^kb;
+    out[i]=p;
+    k0=crcTable[(k0^p)&0xFF]^(k0>>>8); k0=k0>>>0;
+    k1=(k1+(k0&0xFF))>>>0;
+    k1=(Math.imul(k1,134775813)+1)>>>0;
+    k2=crcTable[(k2^(k1>>>24))&0xFF]^(k2>>>8); k2=k2>>>0;
+  }
+  return out;
+}
+// fast check: only decrypt the 12-byte header, compare last byte
+function quickCheck(password, header, checkByte){
+  const keys=initKeys(password);
+  let {k0,k1,k2}=keys;
+  let last=0;
+  for(let i=0;i<12;i++){
+    const temp=(k2|2)&0xFFFF;
+    const kb=(Math.imul(temp,temp^1)>>>8)&0xFF;
+    const p=header[i]^kb;
+    last=p;
+    k0=crcTable[(k0^p)&0xFF]^(k0>>>8); k0=k0>>>0;
+    k1=(k1+(k0&0xFF))>>>0;
+    k1=(Math.imul(k1,134775813)+1)>>>0;
+    k2=crcTable[(k2^(k1>>>24))&0xFF]^(k2>>>8); k2=k2>>>0;
+  }
+  return last===checkByte;
+}
+function fullDecrypt(password, entry){
+  const keys=initKeys(password);
+  const all=decryptStream(keys, entry.data); // header + compressed data together
+  const compressed=all.slice(12);
+  let out;
+  if(entry.method===0) out=compressed;
+  else out=pako.inflateRaw(compressed);
+  return (crc32(out)===entry.crc) ? out : null;
+}
+
+// ---------- ZIP parsing ----------
+function readU16(v,o){return v.getUint16(o,true);}
+function readU32(v,o){return v.getUint32(o,true);}
+function parseZip(bytes){
+  const view=new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd=-1;
+  for(let i=bytes.length-22;i>=0 && i>bytes.length-66000;i--){
+    if(readU32(view,i)===0x06054b50){eocd=i;break;}
+  }
+  if(eocd<0) throw new Error("Not a valid ZIP (end-of-directory record not found).");
+  const total=readU16(view,eocd+10);
+  let cdOffset=readU32(view,eocd+16);
+  const found=[];
+  for(let n=0;n<total;n++){
+    if(readU32(view,cdOffset)!==0x02014b50) break;
+    const flags=readU16(view,cdOffset+8);
+    const method=readU16(view,cdOffset+10);
+    const modTime=readU16(view,cdOffset+12);
+    const crc=readU32(view,cdOffset+16);
+    const compSize=readU32(view,cdOffset+20);
+    const nameLen=readU16(view,cdOffset+28);
+    const extraLen=readU16(view,cdOffset+30);
+    const commentLen=readU16(view,cdOffset+32);
+    const localOffset=readU32(view,cdOffset+42);
+    const name=new TextDecoder().decode(bytes.slice(cdOffset+46, cdOffset+46+nameLen));
+    found.push({name,flags,method,modTime,crc,compSize,localOffset,encrypted:!!(flags&0x1)});
+    cdOffset+=46+nameLen+extraLen+commentLen;
+  }
+  return found;
+}
+function extractEntryData(bytes, entry){
+  const view=new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const lo=entry.localOffset;
+  if(readU32(view,lo)!==0x04034b50) throw new Error("Local file header not found for entry.");
+  const nameLen=readU16(view,lo+26);
+  const extraLen=readU16(view,lo+28);
+  const dataStart=lo+30+nameLen+extraLen;
+  entry.data=bytes.slice(dataStart, dataStart+entry.compSize); // includes 12-byte crypto header
+  entry.header=entry.data.slice(0,12);
+  entry.checkByte=(entry.flags&0x8) ? ((entry.modTime>>>8)&0xFF) : ((entry.crc>>>24)&0xFF);
+}
+
+// ---------- UI wiring ----------
+const $=id=>document.getElementById(id);
+$('fileInput').addEventListener('change', async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const buf=await f.arrayBuffer();
+  zipBytes=new Uint8Array(buf);
+  try{
+    entries=parseZip(zipBytes);
+    renderEntries();
+  }catch(err){
+    $('entryList').innerHTML='<div class="err" style="margin-top:10px;">'+err.message+'</div>';
+  }
+});
+function renderEntries(){
+  const list=$('entryList'); list.innerHTML='';
+  const sel=$('entrySelect'); sel.innerHTML='';
+  let anyLocked=false;
+  entries.forEach((en,i)=>{
+    const d=document.createElement('div'); d.className='e';
+    d.innerHTML='<span>'+en.name+'</span><span class="'+(en.encrypted?'lock':'')+'">'+(en.encrypted?'locked':'—')+'</span>';
+    list.appendChild(d);
+    if(en.encrypted){
+      anyLocked=true;
+      const opt=document.createElement('option'); opt.value=i; opt.textContent=en.name;
+      sel.appendChild(opt);
+    }
+  });
+  if(anyLocked){
+    $('entryPick').classList.remove('hide');
+    $('attackPanel').style.display='block';
+    sel.onchange=()=>{ target=entries[+sel.value]; extractEntryData(zipBytes,target); };
+    sel.onchange();
+  }else{
+    $('entryPick').classList.add('hide');
+    $('attackPanel').style.display='none';
+    $('entryList').insertAdjacentHTML('beforeend','<div style="margin-top:10px;color:var(--muted);">No password-protected entries found.</div>');
+  }
+}
+
+$('modeDict').onclick=()=>{$('modeDict').classList.add('active');$('modeBrute').classList.remove('active');$('dictBox').classList.remove('hide');$('bruteBox').classList.add('hide');};
+$('modeBrute').onclick=()=>{$('modeBrute').classList.add('active');$('modeDict').classList.remove('active');$('bruteBox').classList.remove('hide');$('dictBox').classList.add('hide');};
+const WORDFILE_STREAM_THRESHOLD = 2*1024*1024; // bigger files are streamed during the attack, never loaded into the page
+$('wordFile').addEventListener('change', async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const info=$('wordFileInfo');
+  if(f.size>WORDFILE_STREAM_THRESHOLD){
+    $('wordList').value='';
+    info.textContent=f.name+' is '+(f.size/1048576).toFixed(1)+' MB — too big to preview here. It will be read line-by-line during the attack instead, so this page won\'t freeze.';
+  }else{
+    info.textContent='';
+    $('wordList').value=await f.text();
+  }
+});
+
+async function* dictCandidates(){
+  const f=$('wordFile').files[0];
+  if(f && f.size>WORDFILE_STREAM_THRESHOLD){
+    const reader=f.stream().getReader();
+    const decoder=new TextDecoder();
+    let buffer='';
+    while(true){
+      const {value,done}=await reader.read();
+      if(value) buffer+=decoder.decode(value,{stream:true});
+      let idx;
+      while((idx=buffer.indexOf('\n'))>=0){
+        const w=buffer.slice(0,idx).replace(/\r$/,'').trim();
+        buffer=buffer.slice(idx+1);
+        if(w) yield w;
+      }
+      if(done){ const w=buffer.trim(); if(w) yield w; break; }
+    }
+  }else{
+    const lines=$('wordList').value.split(/\r?\n/);
+    for(const l of lines){ const w=l.trim(); if(w) yield w; }
+  }
+}
+function* bruteCandidates(){
+  const chars=$('charset').value || 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const min=Math.max(1,parseInt($('minLen').value)||1);
+  const max=Math.max(min,parseInt($('maxLen').value)||min);
+  for(let len=min; len<=max; len++){
+    const idx=new Array(len).fill(0);
+    while(true){
+      yield idx.map(i=>chars[i]).join('');
+      let pos=len-1;
+      while(pos>=0){ idx[pos]++; if(idx[pos]<chars.length) break; idx[pos]=0; pos--; }
+      if(pos<0) break;
+    }
+  }
+}
+
+$('startBtn').onclick=async ()=>{
+  if(!target){ showErr('Pick an encrypted entry first.'); return; }
+  running=true; abort=false;
+  $('startBtn').disabled=true; $('startBtn').classList.add('hide');
+  $('stopBtn').classList.remove('hide'); $('gauge').classList.remove('hide'); $('log').classList.remove('hide');
+  $('result').classList.add('hide'); $('err').classList.add('hide'); $('log').innerHTML='';
+  const gen = $('modeDict').classList.contains('active') ? dictCandidates() : bruteCandidates();
+  let count=0; const start=performance.now(); let lastUI=0;
+  for await(const pw of gen){
+    if(abort) break;
+    count++;
+    if(quickCheck(pw, target.header, target.checkByte)){
+      const out=fullDecrypt(pw, target);
+      if(out){ onFound(pw, out); running=false; return; }
+      log('false positive on "'+pw+'", continuing…');
+    }
+    const now=performance.now();
+    if(now-lastUI>80){
+      lastUI=now;
+      $('cnt').textContent=count.toLocaleString();
+      $('cur').textContent=pw;
+      $('rate').textContent=Math.round(count/((now-start)/1000)).toLocaleString();
+      await new Promise(r=>setTimeout(r,0)); // yield to UI thread
+    }
+  }
+  if(!abort && running) showErr('Exhausted all candidates — no password matched.');
+  running=false;
+  $('startBtn').disabled=false; $('startBtn').classList.remove('hide'); $('stopBtn').classList.add('hide');
+};
+$('stopBtn').onclick=()=>{ abort=true; $('startBtn').disabled=false; $('startBtn').classList.remove('hide'); $('stopBtn').classList.add('hide'); };
+
+function onFound(pw, bytes){
+  $('foundPw').textContent=pw;
+  const blob=new Blob([bytes]);
+  const url=URL.createObjectURL(blob);
+  const a=$('dlLink'); a.href=url; a.download=target.name.split('/').pop();
+  $('result').classList.remove('hide');
+  $('startBtn').disabled=false; $('startBtn').classList.remove('hide'); $('stopBtn').classList.add('hide');
+}
+function log(m){ const l=$('log'); l.innerHTML+=m+'<br>'; l.scrollTop=l.scrollHeight; }
+function showErr(m){ $('err').textContent=m; $('err').classList.remove('hide'); }
+})();
+</script>
+</body>
+</html>
