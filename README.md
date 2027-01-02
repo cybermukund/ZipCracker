@@ -1,3 +1,9 @@
+🎨 Project Artwork
+
+<p align="center">
+  <img src="assets/ZipCracker-Promo.png" width="100%" alt="ZipCracker promotional artwork">
+</p>
+
 🔐 ZipCracker
 
 A Browser-Based ZIP Password Recovery Tool
