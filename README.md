@@ -1,3 +1,7 @@
+## 📸 Preview
+
+![ZipCracker](assets/zipcracker-main.png)
+
 🔐 ZipCracker
 
 A Browser-Based ZIP Password Recovery Tool
