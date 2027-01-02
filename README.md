@@ -17,7 +17,7 @@ The application runs directly in your browser, keeping file processing local to 
     🌐 **Open ZipCracker**
   </a>
   &nbsp; | &nbsp;
-  <a href="https://github.com/cybermukund/ZipCracker/releases/download/v1.0.0/ZipCracker-v1.0.0.apk">
+  <a href="https://github.com/cybermukund/ZipCracker/releases/download/v1.0.0/ZipCracker_1.0.apk">
     📥 **Download Android APK**
   </a>
 </p>---
@@ -42,7 +42,7 @@ Android APK
 
 Latest Version: v1.0.0
 
-"⬇️ Download ZipCracker v1.0.0 APK" (https://github.com/cybermukund/ZipCracker/releases/download/v1.0.0/ZipCracker-v1.0.0.apk)
+"⬇️ Download ZipCracker v1.0.0 APK" (https://github.com/cybermukund/ZipCracker/releases/download/v1.0.0/ZipCracker_1.0.apk)
 
 Web Version
 
